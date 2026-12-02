@@ -1,0 +1,860 @@
+import { Bot, Context, InlineKeyboard, InputFile } from 'grammy';
+import { env } from '../config/env';
+import {
+  BotDocument,
+  clearCachedTelegramFileId,
+  downloadPdfFromStorage,
+  getPublishedDocumentById,
+  getWelcomeMessage,
+  listActiveAcademicYears,
+  listActiveCategories,
+  listActiveDepartments,
+  listLatestPublishedDocuments,
+  listPublishedDocumentsForSubjectCategory,
+  listSemestersByYear,
+  listSubjectsByHierarchy,
+  logTelegramSearch,
+  recordBotDownload,
+  searchPublishedDocumentsByText,
+  upsertTelegramUser,
+} from './botService';
+
+const PAGE_SIZE = 6;
+
+interface StudentNavState {
+  deptId?: string;
+  deptName?: string;
+  yearId?: string;
+  yearName?: string;
+  semId?: string;
+  semName?: string;
+  subjectId?: string;
+  subjectName?: string;
+  categoryId?: string;
+  categoryName?: string;
+  lastSearchQuery?: string;
+  awaitingSearch?: boolean;
+}
+
+const navStates = new Map<string, StudentNavState>();
+
+function getStateKey(ctx: Context): string {
+  const chatId = ctx.chat?.id ?? 0;
+  const userId = ctx.from?.id ?? 'channel';
+  return `${chatId}:${userId}`;
+}
+
+function getNavState(stateKey: string): StudentNavState {
+  let state = navStates.get(stateKey);
+  if (!state) {
+    state = {};
+    navStates.set(stateKey, state);
+  }
+  return state;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function buildMainMenuKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text('📚 Browse Materials', 'menu:browse')
+    .text('🔍 Search Materials', 'menu:search')
+    .row()
+    .text('🆕 Latest Uploads', 'menu:latest')
+    .text('🏛 All Departments', 'menu:depts')
+    .row()
+    .text('❓ Help', 'menu:help');
+}
+
+function buildHelpText(): string {
+  return [
+    '📖 *Campus Library Bot Help*',
+    '',
+    '*Commands:*',
+    '/start — Open main menu',
+    '/search `<query>` — Search notes, PYQs & syllabus',
+    '/latest — View recently uploaded PDFs',
+    '/departments — Browse by department',
+    '/help — Show this help guide',
+    '',
+    '*Example text searches you can send anytime:*',
+    '• `CSE 5th semester TOC 2024`',
+    '• `ECE 3rd semester notes`',
+    '• `Mechanical 2023 question paper`',
+    '• `DOC-XXXXXXXXXX` (by permanent ID)',
+  ].join('\n');
+}
+
+function formatDocumentLine(doc: BotDocument, index: number): string {
+  const parts = [
+    doc.departments?.code,
+    doc.semesters?.name,
+    doc.subjects?.code || doc.subjects?.name,
+    doc.document_categories?.name,
+    doc.exam_year ? String(doc.exam_year) : null,
+  ].filter(Boolean);
+
+  return `${index + 1}. *${escapeMarkdown(doc.title)}*\n   _${escapeMarkdown(parts.join(' · '))}_ · ${formatFileSize(doc.file_size_bytes)} · \`${doc.permanent_id}\``;
+}
+
+function buildDocumentCaption(doc: BotDocument): string {
+  const lines = [`📄 ${doc.title}`];
+  const details = [
+    doc.departments ? `Department: ${doc.departments.name} (${doc.departments.code})` : null,
+    doc.academic_years ? `Year: ${doc.academic_years.name}` : null,
+    doc.semesters ? `Semester: ${doc.semesters.name}` : null,
+    doc.subjects ? `Subject: ${doc.subjects.name} (${doc.subjects.code})` : null,
+    doc.document_categories ? `Type: ${doc.document_categories.name}` : null,
+    doc.exam_year ? `Exam Year: ${doc.exam_year}` : null,
+    `ID: ${doc.permanent_id}`,
+  ].filter((v): v is string => Boolean(v));
+
+  lines.push('', ...details);
+  if (doc.description) {
+    lines.push('', doc.description.slice(0, 300));
+  }
+  return lines.join('\n').slice(0, 1024);
+}
+
+function escapeMarkdown(text: string): string {
+  return text.replace(/([_*`[\]])/g, '\\$1');
+}
+
+async function renderOrEdit(
+  ctx: Context,
+  text: string,
+  keyboard: InlineKeyboard,
+  parseMode: 'Markdown' | undefined = 'Markdown',
+) {
+  const options = {
+    reply_markup: keyboard,
+    ...(parseMode ? { parse_mode: parseMode } : {}),
+  };
+
+  if (ctx.callbackQuery?.message) {
+    try {
+      await ctx.editMessageText(text, options);
+      return;
+    } catch {
+      // Fall back to replying if message cannot be edited
+    }
+  }
+  await ctx.reply(text, options);
+}
+
+async function showMainMenu(ctx: Context) {
+  const welcome = await getWelcomeMessage();
+  await renderOrEdit(ctx, welcome, buildMainMenuKeyboard(), undefined);
+}
+
+async function showDepartments(ctx: Context, page = 0) {
+  const depts = await listActiveDepartments();
+  if (depts.length === 0) {
+    const kb = new InlineKeyboard().text('⬅️ Main Menu', 'bk:home');
+    await renderOrEdit(
+      ctx,
+      '🏛 No departments have been added yet. Please check back soon!',
+      kb,
+      undefined,
+    );
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(depts.length / PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, page), totalPages - 1);
+  const slice = depts.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+
+  const kb = new InlineKeyboard();
+  for (const d of slice) {
+    kb.text(`${d.code} — ${d.name}`, `d:${d.id}`).row();
+  }
+  if (totalPages > 1) {
+    if (safePage > 0) kb.text('◀️ Prev', `pg:depts:${safePage - 1}`);
+    if (safePage < totalPages - 1) kb.text('Next ▶️', `pg:depts:${safePage + 1}`);
+    kb.row();
+  }
+  kb.text('⬅️ Main Menu', 'bk:home');
+
+  await renderOrEdit(ctx, '🏛 *Select a Department:*', kb);
+}
+
+async function showAcademicYears(ctx: Context, state: StudentNavState) {
+  const years = await listActiveAcademicYears();
+  if (years.length === 0) {
+    const kb = new InlineKeyboard().text('⬅️ Back to Departments', 'bk:depts');
+    await renderOrEdit(ctx, 'No academic years configured yet.', kb, undefined);
+    return;
+  }
+
+  const kb = new InlineKeyboard();
+  for (const y of years) {
+    kb.text(y.name, `y:${y.id}`).row();
+  }
+  kb.text('⬅️ Back', 'bk:depts').text('🏠 Menu', 'bk:home');
+
+  await renderOrEdit(
+    ctx,
+    `🏛 *${escapeMarkdown(state.deptName || 'Department')}*\n\n📅 *Select Academic Year:*`,
+    kb,
+  );
+}
+
+async function showSemesters(ctx: Context, state: StudentNavState) {
+  if (!state.yearId) {
+    await showDepartments(ctx);
+    return;
+  }
+  const semesters = await listSemestersByYear(state.yearId);
+  if (semesters.length === 0) {
+    const kb = new InlineKeyboard()
+      .text('⬅️ Back', 'bk:years')
+      .text('🏠 Menu', 'bk:home');
+    await renderOrEdit(ctx, 'No semesters configured for this academic year yet.', kb, undefined);
+    return;
+  }
+
+  const kb = new InlineKeyboard();
+  for (const s of semesters) {
+    kb.text(s.name, `m:${s.id}`).row();
+  }
+  kb.text('⬅️ Back', 'bk:years').text('🏠 Menu', 'bk:home');
+
+  await renderOrEdit(
+    ctx,
+    `🏛 ${escapeMarkdown(state.deptName || '')} › 📅 *${escapeMarkdown(state.yearName || '')}*\n\n🗂 *Select Semester:*`,
+    kb,
+  );
+}
+
+async function showSubjects(ctx: Context, state: StudentNavState, page = 0) {
+  if (!state.deptId || !state.yearId || !state.semId) {
+    await showDepartments(ctx);
+    return;
+  }
+
+  const subjects = await listSubjectsByHierarchy(state.deptId, state.yearId, state.semId);
+  if (subjects.length === 0) {
+    const kb = new InlineKeyboard()
+      .text('⬅️ Back', 'bk:sems')
+      .text('🏠 Menu', 'bk:home');
+    await renderOrEdit(
+      ctx,
+      'No subjects found for this department and semester yet.',
+      kb,
+      undefined,
+    );
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(subjects.length / PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, page), totalPages - 1);
+  const slice = subjects.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+
+  const kb = new InlineKeyboard();
+  for (const s of slice) {
+    kb.text(`${s.code} — ${s.name}`, `s:${s.id}`).row();
+  }
+  if (totalPages > 1) {
+    if (safePage > 0) kb.text('◀️ Prev', `pg:subjs:${safePage - 1}`);
+    if (safePage < totalPages - 1) kb.text('Next ▶️', `pg:subjs:${safePage + 1}`);
+    kb.row();
+  }
+  kb.text('⬅️ Back', 'bk:sems').text('🏠 Menu', 'bk:home');
+
+  await renderOrEdit(
+    ctx,
+    `🏛 ${escapeMarkdown(state.deptName || '')} › ${escapeMarkdown(state.semName || '')}\n\n📘 *Select Subject:*`,
+    kb,
+  );
+}
+
+async function showCategories(ctx: Context, state: StudentNavState) {
+  const categories = await listActiveCategories();
+  if (categories.length === 0) {
+    const kb = new InlineKeyboard().text('⬅️ Back', 'bk:subjs').text('🏠 Menu', 'bk:home');
+    await renderOrEdit(ctx, 'No document categories found.', kb, undefined);
+    return;
+  }
+
+  const kb = new InlineKeyboard();
+  for (const c of categories) {
+    kb.text(c.name, `c:${c.id}`).row();
+  }
+  kb.text('⬅️ Back', 'bk:subjs').text('🏠 Menu', 'bk:home');
+
+  await renderOrEdit(
+    ctx,
+    `📘 *${escapeMarkdown(state.subjectName || 'Subject')}*\n\n📁 *Select Document Type:*`,
+    kb,
+  );
+}
+
+async function showBrowseDocuments(ctx: Context, state: StudentNavState, page = 0) {
+  if (!state.subjectId || !state.categoryId) {
+    await showDepartments(ctx);
+    return;
+  }
+
+  const { documents, total } = await listPublishedDocumentsForSubjectCategory({
+    subjectId: state.subjectId,
+    categoryId: state.categoryId,
+    page,
+    pageSize: PAGE_SIZE,
+  });
+
+  if (total === 0) {
+    const kb = new InlineKeyboard()
+      .text('⬅️ Choose Other Type', 'bk:cats')
+      .text('🔍 Search', 'menu:search')
+      .row()
+      .text('🏠 Main Menu', 'bk:home');
+
+    await renderOrEdit(
+      ctx,
+      `No published PDFs found under *${escapeMarkdown(state.subjectName || '')}* › *${escapeMarkdown(state.categoryName || '')}* yet.`,
+      kb,
+    );
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const kb = new InlineKeyboard();
+  for (const doc of documents) {
+    const yearSuffix = doc.exam_year ? ` (${doc.exam_year})` : '';
+    kb.text(`📥 ${doc.title}${yearSuffix}`.slice(0, 60), `doc:${doc.id}`).row();
+  }
+  if (totalPages > 1) {
+    if (page > 0) kb.text('◀️ Prev', `dp:${page - 1}`);
+    if (page < totalPages - 1) kb.text('Next ▶️', `dp:${page + 1}`);
+    kb.row();
+  }
+  kb.text('⬅️ Back', 'bk:cats').text('🏠 Menu', 'bk:home');
+
+  const lines = [
+    `📘 *${escapeMarkdown(state.subjectName || '')}* › 📁 *${escapeMarkdown(state.categoryName || '')}*`,
+    `Showing ${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, total)} of ${total} PDFs:`,
+    '',
+    ...documents.map((doc, i) => formatDocumentLine(doc, page * PAGE_SIZE + i)),
+  ];
+
+  await renderOrEdit(ctx, lines.join('\n'), kb);
+}
+
+async function showLatestDocuments(ctx: Context, page = 0) {
+  const { documents, total } = await listLatestPublishedDocuments(page, PAGE_SIZE);
+  if (total === 0) {
+    const kb = new InlineKeyboard().text('⬅️ Main Menu', 'bk:home');
+    await renderOrEdit(
+      ctx,
+      '🆕 No study materials have been published yet. Please check back later!',
+      kb,
+      undefined,
+    );
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const kb = new InlineKeyboard();
+  for (const doc of documents) {
+    kb.text(`📥 ${doc.title}`.slice(0, 60), `doc:${doc.id}`).row();
+  }
+  if (totalPages > 1) {
+    if (page > 0) kb.text('◀️ Prev', `lp:${page - 1}`);
+    if (page < totalPages - 1) kb.text('Next ▶️', `lp:${page + 1}`);
+    kb.row();
+  }
+  kb.text('🏠 Main Menu', 'bk:home');
+
+  const lines = [
+    `🆕 *Latest Study Materials* (${total} total)`,
+    '',
+    ...documents.map((doc, i) => formatDocumentLine(doc, page * PAGE_SIZE + i)),
+  ];
+
+  await renderOrEdit(ctx, lines.join('\n'), kb);
+}
+
+async function promptForSearch(ctx: Context, stateKey: string) {
+  const state = getNavState(stateKey);
+  state.awaitingSearch = true;
+
+  const kb = new InlineKeyboard().text('❌ Cancel Search', 'search:cancel');
+  await renderOrEdit(
+    ctx,
+    [
+      '🔍 *Search Campus Library*',
+      '',
+      'Send your search query as a message. Examples:',
+      '• `CSE 5th semester TOC 2024`',
+      '• `ECE 3rd semester notes`',
+      '• `Mechanical 2023 question paper`',
+      '• `DOC-XXXXXXXXXX`',
+    ].join('\n'),
+    kb,
+  );
+}
+
+async function runTextSearch(ctx: Context, stateKey: string, queryText: string, page = 0) {
+  const state = getNavState(stateKey);
+  state.lastSearchQuery = queryText;
+  state.awaitingSearch = false;
+
+  const { documents, total } = await searchPublishedDocumentsByText(queryText, page, PAGE_SIZE);
+
+  if (page === 0 && ctx.from) {
+    const userDbId = await upsertTelegramUser(ctx.from);
+    await logTelegramSearch(userDbId, queryText, total);
+  }
+
+  if (total === 0) {
+    const kb = new InlineKeyboard()
+      .text('🔍 Try Another Search', 'menu:search')
+      .text('📚 Browse', 'menu:browse')
+      .row()
+      .text('🏠 Main Menu', 'bk:home');
+
+    await renderOrEdit(
+      ctx,
+      `No matching published materials found for *"${escapeMarkdown(queryText)}"*.\n\nTry a shorter keyword, department code (e.g. \`CSE\`), semester (e.g. \`5th semester\`), or browse by department.`,
+      kb,
+    );
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const kb = new InlineKeyboard();
+  for (const doc of documents) {
+    const yearSuffix = doc.exam_year ? ` (${doc.exam_year})` : '';
+    kb.text(`📥 ${doc.title}${yearSuffix}`.slice(0, 60), `doc:${doc.id}`).row();
+  }
+  if (totalPages > 1) {
+    if (page > 0) kb.text('◀️ Prev', `sp:${page - 1}`);
+    if (page < totalPages - 1) kb.text('Next ▶️', `sp:${page + 1}`);
+    kb.row();
+  }
+  kb.text('🔍 New Search', 'menu:search').text('🏠 Main Menu', 'bk:home');
+
+  const lines = [
+    `🔍 *Search Results for:* "${escapeMarkdown(queryText)}"`,
+    `Found ${total} matching material${total === 1 ? '' : 's'} (Page ${page + 1}/${totalPages}):`,
+    '',
+    ...documents.map((doc, i) => formatDocumentLine(doc, page * PAGE_SIZE + i)),
+  ];
+
+  await renderOrEdit(ctx, lines.join('\n'), kb);
+}
+
+async function sendRequestedDocument(ctx: Context, documentId: string) {
+  const doc = await getPublishedDocumentById(documentId);
+  if (!doc) {
+    await ctx.reply('Sorry, this document is no longer available or has been unpublished.');
+    return;
+  }
+
+  const telegramUserDbId = ctx.from ? await upsertTelegramUser(ctx.from) : null;
+  const caption = buildDocumentCaption(doc);
+
+  let sentSuccessfully = false;
+  let newFileId: string | undefined;
+
+  // 1. Fast path: try cached Telegram file_id
+  if (doc.telegram_file_id) {
+    try {
+      await ctx.replyWithDocument(doc.telegram_file_id, { caption });
+      sentSuccessfully = true;
+    } catch {
+      // Cached file_id might be invalid/expired; fall back to Storage upload
+      await clearCachedTelegramFileId(doc.id);
+    }
+  }
+
+  // 2. Fallback / first-time path: stream PDF from Supabase Storage & cache file_id
+  if (!sentSuccessfully) {
+    const statusMsg = await ctx.reply(`⏳ Preparing *${escapeMarkdown(doc.title)}*...`, {
+      parse_mode: 'Markdown',
+    });
+
+    try {
+      const pdfBuffer = await downloadPdfFromStorage(doc.storage_bucket, doc.storage_path);
+      const sentMessage = await ctx.replyWithDocument(
+        new InputFile(pdfBuffer, doc.file_name),
+        { caption },
+      );
+      newFileId = sentMessage.document?.file_id;
+      sentSuccessfully = true;
+    } finally {
+      if (ctx.chat) {
+        await ctx.api.deleteMessage(ctx.chat.id, statusMsg.message_id).catch(() => {});
+      }
+    }
+  }
+
+  if (sentSuccessfully) {
+    await recordBotDownload({
+      documentId: doc.id,
+      currentDownloadCount: doc.download_count,
+      telegramUserDbId,
+      newTelegramFileId: newFileId,
+      documentTitle: doc.title,
+    });
+  }
+}
+
+export interface BotRuntimeStatus {
+  configured: boolean;
+  running: boolean;
+  mode: 'polling' | 'webhook' | 'inactive';
+  username: string | null;
+  error: string | null;
+}
+
+class CampusBotManager {
+  private bot: Bot | null = null;
+  private status: BotRuntimeStatus = {
+    configured: false,
+    running: false,
+    mode: 'inactive',
+    username: null,
+    error: null,
+  };
+
+  getStatus(): BotRuntimeStatus {
+    return { ...this.status };
+  }
+
+  getBot(): Bot | null {
+    return this.bot;
+  }
+
+  private createBotInstance(token: string): Bot {
+    const bot = new Bot(token);
+
+    bot.catch((err) => {
+      console.error('[TelegramBot] Error handling update:', err.error);
+      err.ctx
+        .reply('Something went wrong while processing your request. Please try again or use /start.')
+        .catch(() => {});
+    });
+
+    // Record user activity for all commands/messages/callbacks
+    bot.use(async (ctx, next) => {
+      if (ctx.from) {
+        upsertTelegramUser(ctx.from).catch(() => {});
+      }
+      await next();
+    });
+
+    bot.command('start', async (ctx) => {
+      if (ctx.chat) {
+        navStates.set(getStateKey(ctx), {});
+      }
+      await showMainMenu(ctx);
+    });
+
+    bot.command('help', async (ctx) => {
+      const kb = new InlineKeyboard().text('🏠 Main Menu', 'bk:home');
+      await ctx.reply(buildHelpText(), { parse_mode: 'Markdown', reply_markup: kb });
+    });
+
+    bot.command('departments', async (ctx) => {
+      await showDepartments(ctx, 0);
+    });
+
+    bot.command('latest', async (ctx) => {
+      await showLatestDocuments(ctx, 0);
+    });
+
+    bot.command('cancel', async (ctx) => {
+      if (ctx.chat) {
+        getNavState(getStateKey(ctx)).awaitingSearch = false;
+      }
+      await showMainMenu(ctx);
+    });
+
+    bot.command('search', async (ctx) => {
+      if (!ctx.chat) return;
+      const stateKey = getStateKey(ctx);
+      const inlineQuery = ctx.match?.trim();
+      if (inlineQuery) {
+        await runTextSearch(ctx, stateKey, inlineQuery, 0);
+      } else {
+        await promptForSearch(ctx, stateKey);
+      }
+    });
+
+    bot.on('callback_query:data', async (ctx) => {
+      const data = ctx.callbackQuery.data;
+      const chatId = ctx.chat?.id;
+      if (!chatId) {
+        await ctx.answerCallbackQuery();
+        return;
+      }
+
+      const stateKey = getStateKey(ctx);
+      const state = getNavState(stateKey);
+      let callbackAnswered = false;
+
+      try {
+        if (data === 'menu:browse' || data === 'menu:depts' || data === 'bk:depts') {
+          state.awaitingSearch = false;
+          await showDepartments(ctx, 0);
+        } else if (data === 'menu:search') {
+          await promptForSearch(ctx, stateKey);
+        } else if (data === 'search:cancel') {
+          state.awaitingSearch = false;
+          await showMainMenu(ctx);
+        } else if (data === 'menu:latest') {
+          state.awaitingSearch = false;
+          await showLatestDocuments(ctx, 0);
+        } else if (data === 'menu:help') {
+          state.awaitingSearch = false;
+          const kb = new InlineKeyboard().text('🏠 Main Menu', 'bk:home');
+          await renderOrEdit(ctx, buildHelpText(), kb);
+        } else if (data === 'bk:home') {
+          state.awaitingSearch = false;
+          await showMainMenu(ctx);
+        } else if (data === 'bk:years') {
+          await showAcademicYears(ctx, state);
+        } else if (data === 'bk:sems') {
+          await showSemesters(ctx, state);
+        } else if (data === 'bk:subjs') {
+          await showSubjects(ctx, state, 0);
+        } else if (data === 'bk:cats') {
+          await showCategories(ctx, state);
+        } else if (data.startsWith('pg:depts:')) {
+          await showDepartments(ctx, Number(data.slice('pg:depts:'.length)) || 0);
+        } else if (data.startsWith('pg:subjs:')) {
+          await showSubjects(ctx, state, Number(data.slice('pg:subjs:'.length)) || 0);
+        } else if (data.startsWith('lp:')) {
+          await showLatestDocuments(ctx, Number(data.slice('lp:'.length)) || 0);
+        } else if (data.startsWith('dp:')) {
+          await showBrowseDocuments(ctx, state, Number(data.slice('dp:'.length)) || 0);
+        } else if (data.startsWith('sp:')) {
+          const page = Number(data.slice('sp:'.length)) || 0;
+          if (state.lastSearchQuery) {
+            await runTextSearch(ctx, stateKey, state.lastSearchQuery, page);
+          } else {
+            await promptForSearch(ctx, stateKey);
+          }
+        } else if (data.startsWith('d:')) {
+          const deptId = data.slice(2);
+          const depts = await listActiveDepartments();
+          const match = depts.find((d) => d.id === deptId);
+          state.deptId = deptId;
+          state.deptName = match ? `${match.code} — ${match.name}` : 'Department';
+          state.yearId = undefined;
+          state.semId = undefined;
+          state.subjectId = undefined;
+          state.categoryId = undefined;
+          await showAcademicYears(ctx, state);
+        } else if (data.startsWith('y:')) {
+          const yearId = data.slice(2);
+          const years = await listActiveAcademicYears();
+          const match = years.find((y) => y.id === yearId);
+          state.yearId = yearId;
+          state.yearName = match?.name || 'Academic Year';
+          state.semId = undefined;
+          state.subjectId = undefined;
+          state.categoryId = undefined;
+          await showSemesters(ctx, state);
+        } else if (data.startsWith('m:')) {
+          const semId = data.slice(2);
+          const sems = state.yearId ? await listSemestersByYear(state.yearId) : [];
+          const match = sems.find((s) => s.id === semId);
+          state.semId = semId;
+          state.semName = match?.name || 'Semester';
+          state.subjectId = undefined;
+          state.categoryId = undefined;
+          await showSubjects(ctx, state, 0);
+        } else if (data.startsWith('s:')) {
+          const subjectId = data.slice(2);
+          const subjs =
+            state.deptId && state.yearId && state.semId
+              ? await listSubjectsByHierarchy(state.deptId, state.yearId, state.semId)
+              : [];
+          const match = subjs.find((s) => s.id === subjectId);
+          state.subjectId = subjectId;
+          state.subjectName = match ? `${match.code} — ${match.name}` : 'Subject';
+          state.categoryId = undefined;
+          await showCategories(ctx, state);
+        } else if (data.startsWith('c:')) {
+          const categoryId = data.slice(2);
+          const cats = await listActiveCategories();
+          const match = cats.find((c) => c.id === categoryId);
+          state.categoryId = categoryId;
+          state.categoryName = match?.name || 'Documents';
+          await showBrowseDocuments(ctx, state, 0);
+        } else if (data.startsWith('doc:')) {
+          const docId = data.slice(4);
+          await ctx.answerCallbackQuery({ text: 'Sending PDF...' });
+          callbackAnswered = true;
+          await sendRequestedDocument(ctx, docId);
+          return;
+        }
+      } catch (err) {
+        console.error('[TelegramBot] Callback error:', err);
+        if (!callbackAnswered) {
+          await ctx
+            .answerCallbackQuery({
+              text: 'Could not load this step. Please try again.',
+              show_alert: true,
+            })
+            .catch(() => {});
+        } else {
+          await ctx
+            .reply('Unable to send that PDF right now. Please try again.')
+            .catch(() => {});
+        }
+        return;
+      }
+
+      if (!callbackAnswered) {
+        await ctx.answerCallbackQuery().catch(() => {});
+      }
+    });
+
+    // Natural-language text search handler (e.g. "CSE 5th semester TOC 2024")
+    bot.on('message:text', async (ctx) => {
+      const text = ctx.message.text.trim();
+      if (!text || text.startsWith('/')) return;
+
+      await runTextSearch(ctx, getStateKey(ctx), text, 0);
+    });
+
+    // Public channel post handler (allows commands & search queries directly inside the channel)
+    bot.on('channel_post:text', async (ctx) => {
+      const rawText = ctx.channelPost.text.trim();
+      if (!rawText) return;
+      const stateKey = getStateKey(ctx);
+
+      const lower = rawText.toLowerCase();
+      if (lower === '/start' || lower.startsWith('/start@')) {
+        navStates.set(stateKey, {});
+        await showMainMenu(ctx);
+        return;
+      }
+      if (lower === '/help' || lower.startsWith('/help@')) {
+        const kb = new InlineKeyboard().text('🏠 Main Menu', 'bk:home');
+        await ctx.reply(buildHelpText(), { parse_mode: 'Markdown', reply_markup: kb });
+        return;
+      }
+      if (lower === '/departments' || lower.startsWith('/departments@')) {
+        await showDepartments(ctx, 0);
+        return;
+      }
+      if (lower === '/latest' || lower.startsWith('/latest@')) {
+        await showLatestDocuments(ctx, 0);
+        return;
+      }
+      if (lower === '/cancel' || lower.startsWith('/cancel@')) {
+        getNavState(stateKey).awaitingSearch = false;
+        await showMainMenu(ctx);
+        return;
+      }
+      if (lower.startsWith('/search')) {
+        const query = rawText.replace(/^\/search(@\S+)?\s*/i, '').trim();
+        if (query) {
+          await runTextSearch(ctx, stateKey, query, 0);
+        } else {
+          await promptForSearch(ctx, stateKey);
+        }
+        return;
+      }
+
+      if (rawText.startsWith('/')) return;
+      await runTextSearch(ctx, stateKey, rawText, 0);
+    });
+
+    return bot;
+  }
+
+  async start(): Promise<void> {
+    if (!env.telegramBotToken) {
+      this.status = {
+        configured: false,
+        running: false,
+        mode: 'inactive',
+        username: null,
+        error: 'TELEGRAM_BOT_TOKEN not set',
+      };
+      return;
+    }
+
+    try {
+      const bot = this.createBotInstance(env.telegramBotToken);
+      const me = await bot.api.getMe();
+
+      await bot.api.setMyCommands([
+        { command: 'start', description: 'Open main menu' },
+        { command: 'search', description: 'Search study materials' },
+        { command: 'latest', description: 'View latest uploads' },
+        { command: 'departments', description: 'Browse by department' },
+        { command: 'help', description: 'Show search examples & help' },
+      ]);
+
+      this.bot = bot;
+
+      if (env.nodeEnv === 'production' && env.telegramWebhookUrl) {
+        await bot.api.setWebhook(env.telegramWebhookUrl, {
+          secret_token: env.telegramWebhookSecret || undefined,
+          allowed_updates: ['message', 'callback_query', 'channel_post'],
+        });
+        this.status = {
+          configured: true,
+          running: true,
+          mode: 'webhook',
+          username: me.username ?? null,
+          error: null,
+        };
+        console.log(`[TelegramBot] Webhook configured for @${me.username}`);
+      } else {
+        // Ensure any leftover webhook is removed before starting long polling
+        await bot.api.deleteWebhook({ drop_pending_updates: false });
+        this.status = {
+          configured: true,
+          running: true,
+          mode: 'polling',
+          username: me.username ?? null,
+          error: null,
+        };
+        console.log(`[TelegramBot] Connected via long polling as @${me.username}`);
+
+        // bot.start() resolves only when stopped, so run without awaiting
+        bot.start({
+          allowed_updates: ['message', 'callback_query', 'channel_post'],
+          onStart: (botInfo) => {
+            this.status.running = true;
+            this.status.username = botInfo.username ?? this.status.username;
+          },
+        }).catch((err) => {
+          console.error('[TelegramBot] Polling stopped with error:', err);
+          this.status.running = false;
+          this.status.error = err instanceof Error ? err.message : 'Polling error';
+        });
+      }
+    } catch (err) {
+      console.error('[TelegramBot] Failed to initialize bot:', err);
+      this.status = {
+        configured: true,
+        running: false,
+        mode: 'inactive',
+        username: null,
+        error: err instanceof Error ? err.message : 'Bot initialization failed',
+      };
+    }
+  }
+
+  async stop(): Promise<void> {
+    if (this.bot && this.status.mode === 'polling') {
+      await this.bot.stop();
+      this.status.running = false;
+      this.status.mode = 'inactive';
+    }
+  }
+}
+
+export const campusBotManager = new CampusBotManager();
