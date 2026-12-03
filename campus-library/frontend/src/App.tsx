@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './components/Toast';
 import { DashboardLayout } from './components/DashboardLayout';
 import { LoginPage } from './pages/LoginPage';
@@ -42,40 +43,42 @@ function RequireAdmin({ children }: { children: React.ReactNode }) {
 
 export function App() {
   return (
-    <ToastProvider>
-      <AuthProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route
-              path="/"
-              element={
-                <RequireAdmin>
-                  <DashboardLayout />
-                </RequireAdmin>
-              }
-            >
-              <Route index element={<Navigate to="/dashboard" replace />} />
-              <Route path="dashboard" element={<DashboardPage />} />
-              <Route path="upload" element={<UploadDocumentsPage />} />
-              <Route path="documents" element={<DocumentsPage />} />
-              <Route path="categories" element={<DocumentCategoriesPage />} />
-              <Route path="tools" element={<ConversionToolsPage />} />
-              <Route path="departments" element={<DepartmentsPage />} />
-              <Route path="academic-years" element={<AcademicYearsPage />} />
-              <Route path="semesters" element={<SemestersPage />} />
-              <Route path="subjects" element={<SubjectsPage />} />
-              <Route path="messages" element={<MessagesPage />} />
-              <Route path="telegram-channel" element={<TelegramChannelPage />} />
-              <Route path="student-activity" element={<StudentActivityPage />} />
-              <Route path="download-stats" element={<DownloadStatsPage />} />
-              <Route path="settings" element={<SettingsPage />} />
-            </Route>
-            <Route path="*" element={<Navigate to="/dashboard" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </AuthProvider>
-    </ToastProvider>
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route
+                path="/"
+                element={
+                  <RequireAdmin>
+                    <DashboardLayout />
+                  </RequireAdmin>
+                }
+              >
+                <Route index element={<Navigate to="/dashboard" replace />} />
+                <Route path="dashboard" element={<DashboardPage />} />
+                <Route path="upload" element={<UploadDocumentsPage />} />
+                <Route path="documents" element={<DocumentsPage />} />
+                <Route path="categories" element={<DocumentCategoriesPage />} />
+                <Route path="tools" element={<ConversionToolsPage />} />
+                <Route path="departments" element={<DepartmentsPage />} />
+                <Route path="academic-years" element={<AcademicYearsPage />} />
+                <Route path="semesters" element={<SemestersPage />} />
+                <Route path="subjects" element={<SubjectsPage />} />
+                <Route path="messages" element={<MessagesPage />} />
+                <Route path="telegram-channel" element={<TelegramChannelPage />} />
+                <Route path="student-activity" element={<StudentActivityPage />} />
+                <Route path="download-stats" element={<DownloadStatsPage />} />
+                <Route path="settings" element={<SettingsPage />} />
+              </Route>
+              <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            </Routes>
+          </BrowserRouter>
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
 

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ThemeToggle } from './ThemeToggle';
 import { useToast } from './Toast';
 
 interface NavItem {
@@ -249,6 +250,7 @@ export function DashboardLayout() {
             <span className="hidden sm:inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600">
               Academic Repository
             </span>
+            <ThemeToggle />
           </div>
         </header>
 
