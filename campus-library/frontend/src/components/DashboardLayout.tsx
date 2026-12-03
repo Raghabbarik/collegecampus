@@ -12,10 +12,12 @@ import {
   Layers,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Send,
   Settings,
   Upload,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -44,6 +46,7 @@ const navGroups: NavGroup[] = [
       { label: 'Upload Documents', to: '/upload', icon: Upload },
       { label: 'All Documents', to: '/documents', icon: FileText },
       { label: 'Document Categories', to: '/categories', icon: FolderKanban },
+      { label: 'Conversion Tools', to: '/tools', icon: Wrench },
     ],
   },
   {
@@ -58,6 +61,7 @@ const navGroups: NavGroup[] = [
   {
     title: 'Telegram & Analytics',
     items: [
+      { label: 'Message Box', to: '/messages', icon: Mail },
       { label: 'Channel Management', to: '/telegram-channel', icon: Send },
       { label: 'Student Activity', to: '/student-activity', icon: Activity },
       { label: 'Download Statistics', to: '/download-stats', icon: BarChart3 },
@@ -74,10 +78,12 @@ const routeTitles: Record<string, string> = {
   '/upload': 'Upload Documents',
   '/documents': 'All Documents',
   '/categories': 'Document Categories',
+  '/tools': 'Conversion Tools (SmoothConvert)',
   '/departments': 'Departments',
   '/academic-years': 'Academic Years',
   '/semesters': 'Semesters',
   '/subjects': 'Subjects',
+  '/messages': 'Admin Message Box',
   '/telegram-channel': 'Telegram Channel Management',
   '/student-activity': 'Student Activity',
   '/download-stats': 'Download Statistics',

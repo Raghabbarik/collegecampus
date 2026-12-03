@@ -8,6 +8,7 @@ import { academicRouter } from './academic';
 import { analyticsAndSettingsRouter } from './analyticsAndSettings';
 import { channelRouter } from './channel';
 import { documentsRouter } from './documents';
+import { messagesRouter } from './messages';
 
 const adminRouter = Router();
 
@@ -47,6 +48,7 @@ adminRouter.get('/dashboard/stats', async (_req: AuthenticatedRequest, res: Resp
       channelPostsRes,
       recentLogsRes,
       channelSettings,
+      unreadMessagesRes,
     ] = await Promise.all([
       supabase.from('documents').select('id', { count: 'exact', head: true }),
       supabase.from('departments').select('id', { count: 'exact', head: true }),
@@ -63,6 +65,10 @@ adminRouter.get('/dashboard/stats', async (_req: AuthenticatedRequest, res: Resp
         .order('created_at', { ascending: false })
         .limit(8),
       getConfiguredChannelSettings(),
+      supabase
+        .from('student_messages')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'unread'),
     ]);
 
     const errors = [
@@ -94,6 +100,7 @@ adminRouter.get('/dashboard/stats', async (_req: AuthenticatedRequest, res: Resp
         totalTelegramUsers: telegramUsersRes.count ?? 0,
         totalDownloads: downloadsRes.count ?? 0,
         totalChannelPublications: channelPostsRes.count ?? 0,
+        unreadMessages: unreadMessagesRes.error ? 0 : (unreadMessagesRes.count ?? 0),
       },
       recentActivity: recentLogsRes.data ?? [],
       systemStatus: {
@@ -116,5 +123,6 @@ adminRouter.use(academicRouter);
 adminRouter.use(documentsRouter);
 adminRouter.use(channelRouter);
 adminRouter.use(analyticsAndSettingsRouter);
+adminRouter.use(messagesRouter);
 
 export { adminRouter };

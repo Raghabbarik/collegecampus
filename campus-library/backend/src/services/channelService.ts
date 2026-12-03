@@ -2,7 +2,7 @@ import { InlineKeyboard, InputFile } from 'grammy';
 import { env } from '../config/env';
 import { getSupabaseAdmin } from '../config/supabase';
 import { BotDocument, downloadPdfFromStorage } from '../bot/botService';
-import { campusBotManager } from '../bot/campusBot';
+import { campusBotManager, SMOOTH_CONVERT_URL } from '../bot/campusBot';
 import { recordAdminActivity } from '../utils/activityLog';
 
 const CHANNEL_DOC_SELECT =
@@ -246,10 +246,11 @@ export async function publishDocumentToChannel(params: {
   const caption = buildChannelPostCaption(doc);
   const targetChatId = verification.chatId ?? channelId;
   const botUsername = campusBotManager.getStatus().username || 'CampusLibraryStudyBot';
-  const replyMarkup = new InlineKeyboard().url(
-    '🔍 Browse & Search All Materials',
-    `https://t.me/${botUsername}?start=browse`,
-  );
+  const replyMarkup = new InlineKeyboard()
+    .url('🔍 Browse & Search Materials', `https://t.me/${botUsername}?start=browse`)
+    .url('📩 Request / Help', `https://t.me/${botUsername}?start=request`)
+    .row()
+    .url('🛠 File & PDF Conversion Tools (SmoothConvert)', SMOOTH_CONVERT_URL);
 
   try {
     let sentMessage;

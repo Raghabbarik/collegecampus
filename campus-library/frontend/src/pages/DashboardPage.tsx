@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -7,6 +8,7 @@ import {
   CheckCircle2,
   Download,
   FileText,
+  Mail,
   RefreshCw,
   Send,
   Users,
@@ -87,6 +89,25 @@ export function DashboardPage() {
           </div>
         </div>
       )}
+
+      {stats?.unreadMessages ? (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Mail className="h-5 w-5 text-blue-600 shrink-0" />
+            <p className="text-sm font-medium text-slate-900">
+              You have <strong>{stats.unreadMessages}</strong> unread student message
+              {stats.unreadMessages === 1 ? '' : 's'} or document request
+              {stats.unreadMessages === 1 ? '' : 's'} in the Admin Message Box.
+            </p>
+          </div>
+          <Link
+            to="/messages"
+            className="inline-flex items-center justify-center rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            Open Message Box →
+          </Link>
+        </div>
+      ) : null}
 
       {/* 6 Required Dashboard Statistic Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">

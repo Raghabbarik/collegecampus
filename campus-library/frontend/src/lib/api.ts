@@ -50,6 +50,7 @@ export interface DashboardStatsResponse {
     totalTelegramUsers: number;
     totalDownloads: number;
     totalChannelPublications: number;
+    unreadMessages?: number;
   };
   recentActivity: Array<{
     id: string;
@@ -841,4 +842,92 @@ export async function verifyChannelSettings(
     token,
   );
   return res.verification;
+}
+
+// ============================================================================
+// Student Message Box
+// ============================================================================
+export interface StudentMessageItem {
+  id: string;
+  telegram_user_id: string | null;
+  telegram_id: number;
+  telegram_chat_id: number;
+  sender_name: string | null;
+  sender_username: string | null;
+  message_type: 'request' | 'help' | 'document_submission';
+  message_text: string;
+  telegram_file_id: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  status: 'unread' | 'replied' | 'resolved';
+  admin_reply: string | null;
+  replied_by: string | null;
+  replied_at: string | null;
+  created_at: string;
+  updated_at: string;
+  admins?: { id: string; full_name: string; email: string } | null;
+}
+
+export async function fetchStudentMessages(
+  status: 'all' | 'unread' | 'replied' | 'resolved' = 'all',
+  token?: string | null,
+): Promise<{ messages: StudentMessageItem[]; unreadCount: number }> {
+  return request<{ messages: StudentMessageItem[]; unreadCount: number }>(
+    `/api/admin/messages?status=${encodeURIComponent(status)}`,
+    { method: 'GET' },
+    token,
+  );
+}
+
+export async function replyToStudentMessage(
+  id: string,
+  replyText: string,
+  token?: string | null,
+): Promise<StudentMessageItem> {
+  const res = await request<{ message: StudentMessageItem }>(
+    `/api/admin/messages/${id}/reply`,
+    { method: 'POST', body: JSON.stringify({ replyText }) },
+    token,
+  );
+  return res.message;
+}
+
+export async function updateStudentMessageStatus(
+  id: string,
+  status: 'unread' | 'replied' | 'resolved',
+  token?: string | null,
+): Promise<StudentMessageItem> {
+  const res = await request<{ message: StudentMessageItem }>(
+    `/api/admin/messages/${id}/status`,
+    { method: 'PATCH', body: JSON.stringify({ status }) },
+    token,
+  );
+  return res.message;
+}
+
+export async function deleteStudentMessage(id: string, token?: string | null): Promise<void> {
+  await request<{ success: boolean }>(`/api/admin/messages/${id}`, { method: 'DELETE' }, token);
+}
+
+export async function fetchMessageAttachmentBlob(
+  id: string,
+  token?: string | null,
+): Promise<{ blob: Blob; fileName: string }> {
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  const response = await fetch(`${API_BASE_URL}/api/admin/messages/${id}/attachment`, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, 'Unable to download attachment from Telegram.');
+  }
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="([^"]+)"/);
+  const fileName = match?.[1] || 'student-attachment';
+  const blob = await response.blob();
+  return { blob, fileName };
 }

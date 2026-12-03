@@ -7,6 +7,7 @@ Run the SQL files in `database/migrations/` in numeric order inside your Supabas
 3. `003_storage_and_seed.sql` — Provisions the private `study-materials` Supabase Storage bucket restricted to `application/pdf` (up to 50 MB), adds storage policies, and seeds the 7 document categories and default `bot_settings` row.
 4. `004_service_role_grants.sql` — Grants `service_role` full privileges on all `public` tables, sequences, and functions (and sets default privileges for future migrations) so the backend API can operate cleanly.
 5. `005_semester_unique_per_year.sql` — Scopes semester uniqueness to `(academic_year_id, semester_number)` so every academic year can have its own Semester 1, Semester 2, etc.
+6. `006_student_messages.sql` — Creates `student_messages` table with RLS and service_role grants for the Admin Message Box and student Telegram requests/replies.
 
 ## Creating Your First Admin User
 

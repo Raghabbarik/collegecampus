@@ -446,3 +446,60 @@ export async function logTelegramSearch(
     metadata: { query: queryText, resultCount },
   });
 }
+
+export async function createStudentMessage(params: {
+  telegramUserDbId: string | null;
+  telegramId: number;
+  telegramChatId: number;
+  senderName: string | null;
+  senderUsername: string | null;
+  messageType: 'request' | 'help' | 'document_submission';
+  messageText: string;
+  telegramFileId?: string | null;
+  fileName?: string | null;
+  mimeType?: string | null;
+}): Promise<string | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+
+  const { data, error } = await supabase
+    .from('student_messages')
+    .insert({
+      telegram_user_id: params.telegramUserDbId,
+      telegram_id: params.telegramId,
+      telegram_chat_id: params.telegramChatId,
+      sender_name: params.senderName,
+      sender_username: params.senderUsername,
+      message_type: params.messageType,
+      message_text: params.messageText,
+      telegram_file_id: params.telegramFileId ?? null,
+      file_name: params.fileName ?? null,
+      mime_type: params.mimeType ?? null,
+      status: 'unread',
+    })
+    .select('id')
+    .single();
+
+  if (error) {
+    console.error('[BotService] Failed to save student_message:', error.message);
+    return null;
+  }
+
+  await supabase.from('activity_logs').insert({
+    actor_type: 'telegram_user',
+    telegram_user_id: params.telegramUserDbId,
+    action:
+      params.messageType === 'document_submission'
+        ? 'telegram_document_submitted'
+        : 'telegram_message_sent',
+    entity_type: 'student_messages',
+    entity_id: data.id,
+    metadata: {
+      message_type: params.messageType,
+      preview: params.messageText.slice(0, 120),
+      file_name: params.fileName ?? null,
+    },
+  });
+
+  return data.id;
+}

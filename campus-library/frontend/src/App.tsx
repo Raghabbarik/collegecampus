@@ -16,6 +16,8 @@ import { TelegramChannelPage } from './pages/TelegramChannelPage';
 import { StudentActivityPage } from './pages/StudentActivityPage';
 import { DownloadStatsPage } from './pages/DownloadStatsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { MessagesPage } from './pages/MessagesPage';
+import { ConversionToolsPage } from './pages/ConversionToolsPage';
 
 function RequireAdmin({ children }: { children: React.ReactNode }) {
   const { admin, loading } = useAuth();
@@ -58,10 +60,12 @@ export function App() {
               <Route path="upload" element={<UploadDocumentsPage />} />
               <Route path="documents" element={<DocumentsPage />} />
               <Route path="categories" element={<DocumentCategoriesPage />} />
+              <Route path="tools" element={<ConversionToolsPage />} />
               <Route path="departments" element={<DepartmentsPage />} />
               <Route path="academic-years" element={<AcademicYearsPage />} />
               <Route path="semesters" element={<SemestersPage />} />
               <Route path="subjects" element={<SubjectsPage />} />
+              <Route path="messages" element={<MessagesPage />} />
               <Route path="telegram-channel" element={<TelegramChannelPage />} />
               <Route path="student-activity" element={<StudentActivityPage />} />
               <Route path="download-stats" element={<DownloadStatsPage />} />

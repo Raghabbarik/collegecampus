@@ -210,11 +210,19 @@ export function UploadDocumentsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900">Upload Documents</h2>
-        <p className="mt-1 text-sm text-slate-600">
-          Upload one or multiple study material PDFs with full academic metadata and a unique permanent ID.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">Upload Documents</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Upload one or multiple study material PDFs with full academic metadata and a unique permanent ID.
+          </p>
+        </div>
+        <Link
+          to="/tools"
+          className="inline-flex items-center gap-2 self-start rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+        >
+          <span>Need to convert Word / Images to PDF? Open SmoothConvert →</span>
+        </Link>
       </div>
 
       {missingSetup && (

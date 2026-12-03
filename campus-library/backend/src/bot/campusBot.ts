@@ -3,6 +3,7 @@ import { env } from '../config/env';
 import {
   BotDocument,
   clearCachedTelegramFileId,
+  createStudentMessage,
   downloadPdfFromStorage,
   getPublishedDocumentById,
   getWelcomeMessage,
@@ -20,6 +21,7 @@ import {
 } from './botService';
 
 const PAGE_SIZE = 6;
+export const SMOOTH_CONVERT_URL = 'https://smoothconvert.vercel.app/';
 
 interface StudentNavState {
   deptId?: string;
@@ -34,6 +36,7 @@ interface StudentNavState {
   categoryName?: string;
   lastSearchQuery?: string;
   awaitingSearch?: boolean;
+  awaitingAdminMessage?: boolean;
 }
 
 const navStates = new Map<string, StudentNavState>();
@@ -67,6 +70,9 @@ function buildMainMenuKeyboard(): InlineKeyboard {
     .text('🆕 Latest Uploads', 'menu:latest')
     .text('🏛 All Departments', 'menu:depts')
     .row()
+    .text('📩 Request / Message Admin', 'menu:request')
+    .url('🛠 Conversion Tools', SMOOTH_CONVERT_URL)
+    .row()
     .text('❓ Help', 'menu:help');
 }
 
@@ -79,6 +85,8 @@ function buildHelpText(): string {
     '/search `<query>` — Search notes, PYQs & syllabus',
     '/latest — View recently uploaded PDFs',
     '/departments — Browse by department',
+    '/request — Request a document or message admin',
+    '/tools — Open file & PDF conversion tools',
     '/help — Show this help guide',
     '',
     '*Example text searches you can send anytime:*',
@@ -86,6 +94,8 @@ function buildHelpText(): string {
     '• `ECE 3rd semester notes`',
     '• `Mechanical 2023 question paper`',
     '• `DOC-XXXXXXXXXX` (by permanent ID)',
+    '',
+    '📤 *Have notes or question papers to share?* Send a PDF or image directly here and it will be forwarded to the Admin Message Box for upload.',
   ].join('\n');
 }
 
@@ -398,10 +408,86 @@ async function promptForSearch(ctx: Context, stateKey: string) {
   );
 }
 
+async function promptForAdminMessage(ctx: Context, stateKey: string) {
+  const state = getNavState(stateKey);
+  state.awaitingSearch = false;
+  state.awaitingAdminMessage = true;
+
+  const kb = new InlineKeyboard()
+    .url('🛠 Open SmoothConvert Tools', SMOOTH_CONVERT_URL)
+    .row()
+    .text('❌ Cancel', 'req:cancel')
+    .text('🏠 Main Menu', 'bk:home');
+
+  await renderOrEdit(
+    ctx,
+    [
+      '📩 *Send a Message or Request to Admin*',
+      '',
+      'Type your message below (for example: _"Please add 2024 CSE 5th semester TOC question paper"_ or any help question).',
+      '',
+      '📎 You can also *send a PDF or image file* directly here and our admin will review and upload it to Campus Library.',
+      '',
+      '💡 Need to convert images, Word, or PPT files to PDF first? Use *SmoothConvert Tools* below.',
+    ].join('\n'),
+    kb,
+  );
+}
+
+async function showToolsCard(ctx: Context) {
+  const kb = new InlineKeyboard()
+    .url('🛠 Open SmoothConvert Tools', SMOOTH_CONVERT_URL)
+    .row()
+    .text('📩 Request / Upload Document', 'menu:request')
+    .text('🏠 Main Menu', 'bk:home');
+
+  await renderOrEdit(
+    ctx,
+    [
+      '🛠 *File & PDF Conversion Tools*',
+      '',
+      'Use *SmoothConvert* to convert images, Word, PPT, or documents into clean PDFs, compress files, or merge pages before uploading or sharing:',
+      SMOOTH_CONVERT_URL,
+    ].join('\n'),
+    kb,
+    undefined,
+  );
+}
+
+async function submitStudentTextToInbox(ctx: Context, text: string, messageType: 'request' | 'help' = 'request') {
+  if (!ctx.chat) return;
+  const userDbId = ctx.from ? await upsertTelegramUser(ctx.from) : null;
+  const senderName = ctx.from
+    ? [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' ') || null
+    : 'Channel Post';
+
+  await createStudentMessage({
+    telegramUserDbId: userDbId,
+    telegramId: ctx.from?.id ?? ctx.chat.id,
+    telegramChatId: ctx.chat.id,
+    senderName,
+    senderUsername: ctx.from?.username ?? null,
+    messageType,
+    messageText: text,
+  });
+
+  const kb = new InlineKeyboard()
+    .url('🛠 Conversion Tools', SMOOTH_CONVERT_URL)
+    .text('📩 Send Another', 'menu:request')
+    .row()
+    .text('🏠 Main Menu', 'bk:home');
+
+  await ctx.reply(
+    '✅ Your message has been sent to the Admin Message Box! The administrator will review it and reply to you here.',
+    { reply_markup: kb },
+  );
+}
+
 async function runTextSearch(ctx: Context, stateKey: string, queryText: string, page = 0) {
   const state = getNavState(stateKey);
   state.lastSearchQuery = queryText;
   state.awaitingSearch = false;
+  state.awaitingAdminMessage = false;
 
   const { documents, total } = await searchPublishedDocumentsByText(queryText, page, PAGE_SIZE);
 
@@ -412,14 +498,17 @@ async function runTextSearch(ctx: Context, stateKey: string, queryText: string, 
 
   if (total === 0) {
     const kb = new InlineKeyboard()
-      .text('🔍 Try Another Search', 'menu:search')
-      .text('📚 Browse', 'menu:browse')
+      .text('📩 Request This from Admin', 'req:last')
       .row()
+      .url('🛠 File & PDF Tools', SMOOTH_CONVERT_URL)
+      .text('🔍 Try Another Search', 'menu:search')
+      .row()
+      .text('📚 Browse', 'menu:browse')
       .text('🏠 Main Menu', 'bk:home');
 
     await renderOrEdit(
       ctx,
-      `No matching published materials found for *"${escapeMarkdown(queryText)}"*.\n\nTry a shorter keyword, department code (e.g. \`CSE\`), semester (e.g. \`5th semester\`), or browse by department.`,
+      `No matching published materials found for *"${escapeMarkdown(queryText)}"*.\n\nYou can send this request directly to the *Admin Message Box*, use *SmoothConvert Tools* to prepare documents, or browse by department.`,
       kb,
     );
     return;
@@ -564,15 +653,43 @@ class CampusBotManager {
     });
 
     bot.command('start', async (ctx) => {
+      const stateKey = getStateKey(ctx);
       if (ctx.chat) {
-        navStates.set(getStateKey(ctx), {});
+        navStates.set(stateKey, {});
+      }
+      const payload = ctx.match?.trim().toLowerCase();
+      if (payload === 'request') {
+        await promptForAdminMessage(ctx, stateKey);
+        return;
+      }
+      if (payload === 'tools') {
+        await showToolsCard(ctx);
+        return;
       }
       await showMainMenu(ctx);
     });
 
     bot.command('help', async (ctx) => {
-      const kb = new InlineKeyboard().text('🏠 Main Menu', 'bk:home');
+      const kb = new InlineKeyboard()
+        .text('📩 Request / Message Admin', 'menu:request')
+        .url('🛠 Conversion Tools', SMOOTH_CONVERT_URL)
+        .row()
+        .text('🏠 Main Menu', 'bk:home');
       await ctx.reply(buildHelpText(), { parse_mode: 'Markdown', reply_markup: kb });
+    });
+
+    bot.command('tools', async (ctx) => {
+      await showToolsCard(ctx);
+    });
+
+    bot.command('request', async (ctx) => {
+      if (!ctx.chat) return;
+      const inlineText = ctx.match?.trim();
+      if (inlineText) {
+        await submitStudentTextToInbox(ctx, inlineText, 'request');
+      } else {
+        await promptForAdminMessage(ctx, getStateKey(ctx));
+      }
     });
 
     bot.command('departments', async (ctx) => {
@@ -585,7 +702,9 @@ class CampusBotManager {
 
     bot.command('cancel', async (ctx) => {
       if (ctx.chat) {
-        getNavState(getStateKey(ctx)).awaitingSearch = false;
+        const state = getNavState(getStateKey(ctx));
+        state.awaitingSearch = false;
+        state.awaitingAdminMessage = false;
       }
       await showMainMenu(ctx);
     });
@@ -616,21 +735,41 @@ class CampusBotManager {
       try {
         if (data === 'menu:browse' || data === 'menu:depts' || data === 'bk:depts') {
           state.awaitingSearch = false;
+          state.awaitingAdminMessage = false;
           await showDepartments(ctx, 0);
         } else if (data === 'menu:search') {
+          state.awaitingAdminMessage = false;
           await promptForSearch(ctx, stateKey);
-        } else if (data === 'search:cancel') {
+        } else if (data === 'menu:request') {
+          await promptForAdminMessage(ctx, stateKey);
+        } else if (data === 'req:cancel' || data === 'search:cancel') {
           state.awaitingSearch = false;
+          state.awaitingAdminMessage = false;
           await showMainMenu(ctx);
+        } else if (data === 'req:last') {
+          state.awaitingAdminMessage = false;
+          const queryText = state.lastSearchQuery?.trim();
+          if (queryText) {
+            await submitStudentTextToInbox(ctx, `Requested material: ${queryText}`, 'request');
+          } else {
+            await promptForAdminMessage(ctx, stateKey);
+          }
         } else if (data === 'menu:latest') {
           state.awaitingSearch = false;
+          state.awaitingAdminMessage = false;
           await showLatestDocuments(ctx, 0);
         } else if (data === 'menu:help') {
           state.awaitingSearch = false;
-          const kb = new InlineKeyboard().text('🏠 Main Menu', 'bk:home');
+          state.awaitingAdminMessage = false;
+          const kb = new InlineKeyboard()
+            .text('📩 Request / Message Admin', 'menu:request')
+            .url('🛠 Conversion Tools', SMOOTH_CONVERT_URL)
+            .row()
+            .text('🏠 Main Menu', 'bk:home');
           await renderOrEdit(ctx, buildHelpText(), kb);
         } else if (data === 'bk:home') {
           state.awaitingSearch = false;
+          state.awaitingAdminMessage = false;
           await showMainMenu(ctx);
         } else if (data === 'bk:years') {
           await showAcademicYears(ctx, state);
@@ -732,12 +871,90 @@ class CampusBotManager {
       }
     });
 
-    // Natural-language text search handler (e.g. "CSE 5th semester TOC 2024")
+    // Student document / photo submission handler (sends to Admin Message Box for review/upload)
+    bot.on('message:document', async (ctx) => {
+      const doc = ctx.message.document;
+      const userDbId = ctx.from ? await upsertTelegramUser(ctx.from) : null;
+      const senderName = ctx.from
+        ? [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' ') || null
+        : null;
+      const state = getNavState(getStateKey(ctx));
+      state.awaitingAdminMessage = false;
+
+      await createStudentMessage({
+        telegramUserDbId: userDbId,
+        telegramId: ctx.from?.id ?? ctx.chat.id,
+        telegramChatId: ctx.chat.id,
+        senderName,
+        senderUsername: ctx.from?.username ?? null,
+        messageType: 'document_submission',
+        messageText: ctx.message.caption?.trim() || `Submitted document: ${doc.file_name || 'file'}`,
+        telegramFileId: doc.file_id,
+        fileName: doc.file_name ?? 'document',
+        mimeType: doc.mime_type ?? 'application/octet-stream',
+      });
+
+      const kb = new InlineKeyboard()
+        .url('🛠 Conversion Tools', SMOOTH_CONVERT_URL)
+        .text('🏠 Main Menu', 'bk:home');
+
+      await ctx.reply(
+        '📎 Thank you! Your document has been received in the Admin Message Box for review and upload.',
+        { reply_markup: kb },
+      );
+    });
+
+    bot.on('message:photo', async (ctx) => {
+      const photos = ctx.message.photo;
+      const largest = photos[photos.length - 1];
+      if (!largest) return;
+
+      const userDbId = ctx.from ? await upsertTelegramUser(ctx.from) : null;
+      const senderName = ctx.from
+        ? [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' ') || null
+        : null;
+      const state = getNavState(getStateKey(ctx));
+      state.awaitingAdminMessage = false;
+
+      await createStudentMessage({
+        telegramUserDbId: userDbId,
+        telegramId: ctx.from?.id ?? ctx.chat.id,
+        telegramChatId: ctx.chat.id,
+        senderName,
+        senderUsername: ctx.from?.username ?? null,
+        messageType: 'document_submission',
+        messageText: ctx.message.caption?.trim() || 'Submitted image/notes photo',
+        telegramFileId: largest.file_id,
+        fileName: `photo_${largest.file_unique_id}.jpg`,
+        mimeType: 'image/jpeg',
+      });
+
+      const kb = new InlineKeyboard()
+        .url('🛠 Convert Image to PDF (SmoothConvert)', SMOOTH_CONVERT_URL)
+        .row()
+        .text('🏠 Main Menu', 'bk:home');
+
+      await ctx.reply(
+        '🖼 Thank you! Your image has been received in the Admin Message Box. Tip: you can also use SmoothConvert to turn images into PDFs.',
+        { reply_markup: kb },
+      );
+    });
+
+    // Natural-language text search or Admin Request handler
     bot.on('message:text', async (ctx) => {
       const text = ctx.message.text.trim();
       if (!text || text.startsWith('/')) return;
 
-      await runTextSearch(ctx, getStateKey(ctx), text, 0);
+      const stateKey = getStateKey(ctx);
+      const state = getNavState(stateKey);
+
+      if (state.awaitingAdminMessage) {
+        state.awaitingAdminMessage = false;
+        await submitStudentTextToInbox(ctx, text, 'request');
+        return;
+      }
+
+      await runTextSearch(ctx, stateKey, text, 0);
     });
 
     // Public channel post handler (allows commands & search queries directly inside the channel)
@@ -753,8 +970,23 @@ class CampusBotManager {
         return;
       }
       if (lower === '/help' || lower.startsWith('/help@')) {
-        const kb = new InlineKeyboard().text('🏠 Main Menu', 'bk:home');
+        const kb = new InlineKeyboard()
+          .url('🛠 Conversion Tools', SMOOTH_CONVERT_URL)
+          .text('🏠 Main Menu', 'bk:home');
         await ctx.reply(buildHelpText(), { parse_mode: 'Markdown', reply_markup: kb });
+        return;
+      }
+      if (lower === '/tools' || lower.startsWith('/tools@')) {
+        await showToolsCard(ctx);
+        return;
+      }
+      if (lower === '/request' || lower.startsWith('/request@')) {
+        const inlineText = rawText.replace(/^\/request(@\S+)?\s*/i, '').trim();
+        if (inlineText) {
+          await submitStudentTextToInbox(ctx, inlineText, 'request');
+        } else {
+          await promptForAdminMessage(ctx, stateKey);
+        }
         return;
       }
       if (lower === '/departments' || lower.startsWith('/departments@')) {
@@ -766,7 +998,9 @@ class CampusBotManager {
         return;
       }
       if (lower === '/cancel' || lower.startsWith('/cancel@')) {
-        getNavState(stateKey).awaitingSearch = false;
+        const st = getNavState(stateKey);
+        st.awaitingSearch = false;
+        st.awaitingAdminMessage = false;
         await showMainMenu(ctx);
         return;
       }
@@ -825,6 +1059,8 @@ class CampusBotManager {
           { command: 'search', description: 'Search study materials' },
           { command: 'latest', description: 'View latest uploads' },
           { command: 'departments', description: 'Browse by department' },
+          { command: 'request', description: 'Request material or message admin' },
+          { command: 'tools', description: 'Open SmoothConvert PDF tools' },
           { command: 'help', description: 'Show search examples & help' },
         ])
         .catch((cmdErr) => {

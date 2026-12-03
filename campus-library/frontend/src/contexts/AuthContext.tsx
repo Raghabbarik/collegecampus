@@ -15,21 +15,36 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const TOKEN_STORAGE_KEY = 'campus_library_token';
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(TOKEN_STORAGE_KEY);
-    } catch {
-      return null;
+function readStoredToken(): string | null {
+  try {
+    return sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredToken(value: string | null): void {
+  try {
+    if (value) {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, value);
+    } else {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     }
-  });
+  } catch {
+    // Ignore storage unavailability (e.g., restricted browser modes)
+  }
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [token, setToken] = useState<string | null>(() => readStoredToken());
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
-    fetchAuthMe(token)
+    const initialToken = readStoredToken();
+    fetchAuthMe(initialToken)
       .then(({ admin: profile }) => {
         if (!mounted) return;
         setAdmin(profile);
@@ -37,9 +52,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         if (!mounted) return;
-        try {
-          sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-        } catch {}
+        writeStoredToken(null);
         setAdmin(null);
         setToken(null);
       })
@@ -57,18 +70,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError(null);
       try {
         const res = await loginAdmin(email, password);
-        try {
-          sessionStorage.setItem(TOKEN_STORAGE_KEY, res.token);
-        } catch {}
+        writeStoredToken(res.token);
         setToken(res.token);
         setAdmin(res.admin);
         return { error: null };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to sign in.';
         setAuthError(msg);
-        try {
-          sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-        } catch {}
+        writeStoredToken(null);
         setToken(null);
         setAdmin(null);
         return { error: msg };
@@ -81,9 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await logoutAdmin();
     } finally {
-      try {
-        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-      } catch {}
+      writeStoredToken(null);
       setToken(null);
       setAdmin(null);
     }
