@@ -8,8 +8,8 @@
   }
 
   html.dark body {
-    background-color: #0b1120;
-    color: #f1f5f9;
+    background-color: #161618;
+    color: #f4f4f5;
   }
 }
 
@@ -54,9 +54,9 @@
 .theme-wave-overlay--to-dark {
   background: radial-gradient(
     circle at 100% 0%,
-    rgba(37, 99, 235, 0.14) 0%,
-    rgba(56, 189, 248, 0.24) 45%,
-    rgba(15, 23, 42, 0.55) 78%,
+    rgba(39, 39, 42, 0.18) 0%,
+    rgba(63, 63, 70, 0.32) 45%,
+    rgba(22, 22, 24, 0.6) 78%,
     transparent 100%
   );
 }
@@ -71,55 +71,55 @@
   );
 }
 
-/* Consistent dark-navy academic theme tokens across all pages */
+/* Consistent light-black (soft charcoal) dark theme tokens across all pages */
 html.dark .bg-white,
 html.dark .bg-white\/95 {
-  background-color: #111827;
+  background-color: #1f1f23;
 }
 
 html.dark .bg-slate-50,
 html.dark .bg-slate-50\/70,
 html.dark .bg-slate-50\/80 {
-  background-color: #0b1120;
+  background-color: #161618;
 }
 
 html.dark .bg-slate-100 {
-  background-color: #1e293b;
+  background-color: #2a2a30;
 }
 
 html.dark .border-slate-200,
 html.dark .border-slate-200\/70,
 html.dark .border-slate-200\/80 {
-  border-color: #1e293b;
+  border-color: #2e2e34;
 }
 
 html.dark .border-slate-300 {
-  border-color: #334155;
+  border-color: #3f3f46;
 }
 
 html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #1e293b;
+  border-color: #2e2e34;
 }
 
 html.dark .text-slate-900 {
-  color: #f8fafc;
+  color: #fafafa;
 }
 
 html.dark .text-slate-800 {
-  color: #e2e8f0;
+  color: #e4e4e7;
 }
 
 html.dark .text-slate-700 {
-  color: #cbd5e1;
+  color: #d4d4d8;
 }
 
 html.dark .text-slate-600 {
-  color: #94a3b8;
+  color: #a1a1aa;
 }
 
 html.dark .text-slate-500,
 html.dark .text-slate-400 {
-  color: #94a3b8;
+  color: #a1a1aa;
 }
 
 html.dark .text-blue-700 {
@@ -190,17 +190,17 @@ html.dark .text-red-600 {
 html.dark .hover\:bg-slate-50:hover,
 html.dark .hover\:bg-slate-50\/80:hover,
 html.dark .hover\:bg-slate-100:hover {
-  background-color: #1e293b;
+  background-color: #2a2a30;
 }
 
 html.dark input,
 html.dark select,
 html.dark textarea {
-  background-color: #0f172a;
-  color: #f8fafc;
+  background-color: #18181b;
+  color: #fafafa;
 }
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #64748b;
+  color: #71717a;
 }
