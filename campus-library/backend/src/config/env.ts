@@ -28,10 +28,34 @@ if (!parsed.success) {
 
 const data = parsed.data;
 
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://collegecampus-nitbbsr.vercel.app',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
+
+function normalizeOrigin(origin: string): string {
+  return origin.trim().replace(/\/+$/, '');
+}
+
+const configuredOrigins = data.CORS_ORIGIN.split(',')
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const mergedOrigins = Array.from(new Set([...configuredOrigins, ...DEFAULT_ALLOWED_ORIGINS]));
+
+const renderExternalUrl = process.env.RENDER_EXTERNAL_URL?.trim().replace(/\/+$/, '') || '';
+const isRenderRuntime = Boolean(process.env.RENDER || renderExternalUrl);
+const resolvedTelegramWebhookUrl =
+  data.TELEGRAM_WEBHOOK_URL?.trim() ||
+  (data.NODE_ENV === 'production' && isRenderRuntime
+    ? `${renderExternalUrl || 'https://collegecampus-s65i.onrender.com'}/api/telegram/webhook`
+    : '');
+
 export const env = {
   nodeEnv: data.NODE_ENV,
   port: data.PORT,
-  corsOrigins: data.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean),
+  corsOrigins: mergedOrigins,
   jwtSecret: data.JWT_SECRET?.trim() || '',
   jwtExpiresIn: data.JWT_EXPIRES_IN,
   jwtCookieName: 'campus_library_token',
@@ -42,8 +66,19 @@ export const env = {
   telegramBotToken: data.TELEGRAM_BOT_TOKEN?.trim() || '',
   telegramChannelId: data.TELEGRAM_CHANNEL_ID?.trim() || '',
   telegramWebhookSecret: data.TELEGRAM_WEBHOOK_SECRET?.trim() || '',
-  telegramWebhookUrl: data.TELEGRAM_WEBHOOK_URL?.trim() || '',
+  telegramWebhookUrl: resolvedTelegramWebhookUrl,
 };
+
+export function isAllowedCorsOrigin(origin?: string): boolean {
+  if (!origin) return true;
+  if (mergedOrigins.includes('*')) return true;
+  const clean = normalizeOrigin(origin);
+  if (mergedOrigins.includes(clean)) return true;
+  if (/^https:\/\/collegecampus(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(clean)) {
+    return true;
+  }
+  return false;
+}
 
 export function getIntegrationConfigStatus() {
   return {

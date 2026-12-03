@@ -12,7 +12,7 @@
 1. Push `campus-library/` to a GitHub repository (`.gitignore` already excludes `.env`, `node_modules`, and `dist`).
 2. In **Render Dashboard**, create a **New Web Service** (or Blueprint using [render.yaml](../render.yaml)):
    - **Root Directory**: `campus-library` (if `campus-library` is inside a parent folder in your repo; leave blank if `campus-library/` is the repo root).
-   - **Build Command**: `npm install && npm --workspace=backend run build`
+   - **Build Command**: `npm install --include=dev && npm --workspace=backend run build`
    - **Start Command**: `npm --workspace=backend run start`
    - **Health Check Path**: `/api/health`
 3. Set these **Environment Variables** in Render:

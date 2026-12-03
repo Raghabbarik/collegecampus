@@ -514,6 +514,9 @@ export interface BotRuntimeStatus {
 
 class CampusBotManager {
   private bot: Bot | null = null;
+  private startPromise: Promise<void> | null = null;
+  private pollingRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private isStopping = false;
   private status: BotRuntimeStatus = {
     configured: false,
     running: false,
@@ -527,6 +530,18 @@ class CampusBotManager {
   }
 
   getBot(): Bot | null {
+    return this.bot;
+  }
+
+  async ensureBotReady(): Promise<Bot | null> {
+    if (this.bot && this.status.running) {
+      return this.bot;
+    }
+    if (!this.startPromise) {
+      await this.start();
+    } else {
+      await this.startPromise;
+    }
     return this.bot;
   }
 
@@ -773,6 +788,19 @@ class CampusBotManager {
   }
 
   async start(): Promise<void> {
+    if (this.startPromise) {
+      return this.startPromise;
+    }
+    this.isStopping = false;
+    this.startPromise = this.performStart();
+    try {
+      await this.startPromise;
+    } finally {
+      this.startPromise = null;
+    }
+  }
+
+  private async performStart(): Promise<void> {
     if (!env.telegramBotToken) {
       this.status = {
         configured: false,
@@ -785,18 +813,23 @@ class CampusBotManager {
     }
 
     try {
-      const bot = this.createBotInstance(env.telegramBotToken);
-      const me = await bot.api.getMe();
-
-      await bot.api.setMyCommands([
-        { command: 'start', description: 'Open main menu' },
-        { command: 'search', description: 'Search study materials' },
-        { command: 'latest', description: 'View latest uploads' },
-        { command: 'departments', description: 'Browse by department' },
-        { command: 'help', description: 'Show search examples & help' },
-      ]);
+      const bot = this.bot ?? this.createBotInstance(env.telegramBotToken);
+      await bot.init();
+      const me = bot.botInfo;
 
       this.bot = bot;
+
+      bot.api
+        .setMyCommands([
+          { command: 'start', description: 'Open main menu' },
+          { command: 'search', description: 'Search study materials' },
+          { command: 'latest', description: 'View latest uploads' },
+          { command: 'departments', description: 'Browse by department' },
+          { command: 'help', description: 'Show search examples & help' },
+        ])
+        .catch((cmdErr) => {
+          console.warn('[TelegramBot] setMyCommands notice:', cmdErr);
+        });
 
       if (env.nodeEnv === 'production' && env.telegramWebhookUrl) {
         await bot.api.setWebhook(env.telegramWebhookUrl, {
@@ -810,7 +843,7 @@ class CampusBotManager {
           username: me.username ?? null,
           error: null,
         };
-        console.log(`[TelegramBot] Webhook configured for @${me.username}`);
+        console.log(`[TelegramBot] Webhook configured (${env.telegramWebhookUrl}) for @${me.username}`);
       } else {
         // Ensure any leftover webhook is removed before starting long polling
         await bot.api.deleteWebhook({ drop_pending_updates: false });
@@ -834,6 +867,12 @@ class CampusBotManager {
           console.error('[TelegramBot] Polling stopped with error:', err);
           this.status.running = false;
           this.status.error = err instanceof Error ? err.message : 'Polling error';
+          if (!this.isStopping) {
+            if (this.pollingRetryTimer) clearTimeout(this.pollingRetryTimer);
+            this.pollingRetryTimer = setTimeout(() => {
+              this.start().catch(() => {});
+            }, 6000);
+          }
         });
       }
     } catch (err) {
@@ -849,6 +888,11 @@ class CampusBotManager {
   }
 
   async stop(): Promise<void> {
+    this.isStopping = true;
+    if (this.pollingRetryTimer) {
+      clearTimeout(this.pollingRetryTimer);
+      this.pollingRetryTimer = null;
+    }
     if (this.bot && this.status.mode === 'polling') {
       await this.bot.stop();
       this.status.running = false;

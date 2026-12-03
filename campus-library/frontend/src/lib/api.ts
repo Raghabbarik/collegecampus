@@ -189,8 +189,11 @@ async function request<T>(
   if (!isFormData && !headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (accessToken) {
-    headers.set('Authorization', `Bearer ${accessToken}`);
+  const effectiveToken =
+    accessToken ??
+    (typeof window !== 'undefined' ? sessionStorage.getItem('campus_library_token') : null);
+  if (effectiveToken) {
+    headers.set('Authorization', `Bearer ${effectiveToken}`);
   }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {

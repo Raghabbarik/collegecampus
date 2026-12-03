@@ -4,7 +4,7 @@ import cors from 'cors';
 import { webhookCallback } from 'grammy';
 import helmet from 'helmet';
 import morgan from 'morgan';
-import { env } from './config/env';
+import { env, isAllowedCorsOrigin } from './config/env';
 import { campusBotManager } from './bot/campusBot';
 import { authRouter } from './routes/auth';
 import { healthRouter } from './routes/health';
@@ -15,11 +15,22 @@ export function createApp() {
   const app = express();
 
   app.set('trust proxy', 1);
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   app.use(
     cors({
-      origin: env.corsOrigins,
+      origin: (origin, callback) => {
+        if (isAllowedCorsOrigin(origin)) {
+          callback(null, true);
+        } else {
+          callback(null, false);
+        }
+      },
       credentials: true,
+      methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
     }),
   );
@@ -35,16 +46,20 @@ export function createApp() {
     });
   });
 
-  app.post('/api/telegram/webhook', (req, res, next) => {
-    const bot = campusBotManager.getBot();
-    if (!bot) {
-      res.status(503).json({ error: 'Telegram bot is not initialized.' });
-      return;
+  app.post('/api/telegram/webhook', async (req, res, next) => {
+    try {
+      const bot = await campusBotManager.ensureBotReady();
+      if (!bot) {
+        res.status(503).json({ error: 'Telegram bot is not initialized.' });
+        return;
+      }
+      const handler = webhookCallback(bot, 'express', {
+        secretToken: env.telegramWebhookSecret || undefined,
+      });
+      await handler(req, res);
+    } catch (err) {
+      next(err);
     }
-    const handler = webhookCallback(bot, 'express', {
-      secretToken: env.telegramWebhookSecret || undefined,
-    });
-    handler(req, res).catch(next);
   });
 
   app.use('/api/health', healthRouter);

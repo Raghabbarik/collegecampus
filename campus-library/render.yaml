@@ -3,7 +3,7 @@ services:
     name: campus-library-api
     runtime: node
     plan: free
-    buildCommand: npm install && npm --workspace=backend run build
+    buildCommand: npm install --include=dev && npm --workspace=backend run build
     startCommand: npm --workspace=backend run start
     healthCheckPath: /api/health
     envVars:
