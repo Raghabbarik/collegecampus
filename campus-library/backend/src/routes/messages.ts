@@ -1,6 +1,7 @@
 import path from 'path';
 import { Router, Response } from 'express';
 import { z } from 'zod';
+import { buildSuggestedAdminReply } from '../bot/autoReply';
 import { campusBotManager } from '../bot/campusBot';
 import { env } from '../config/env';
 import { getSupabaseAdmin } from '../config/supabase';
@@ -45,8 +46,17 @@ messagesRouter.get('/messages', async (req: AuthenticatedRequest, res: Response)
     return;
   }
 
+  const enrichedMessages = (listRes.data ?? []).map((row) => ({
+    ...row,
+    suggestedReply: buildSuggestedAdminReply({
+      messageType: row.message_type as 'request' | 'help' | 'document_submission',
+      messageText: String(row.message_text || ''),
+      fileName: (row.file_name as string | null) ?? null,
+    }),
+  }));
+
   res.json({
-    messages: listRes.data ?? [],
+    messages: enrichedMessages,
     unreadCount: unreadRes.count ?? 0,
   });
 });

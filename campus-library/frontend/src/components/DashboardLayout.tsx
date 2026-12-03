@@ -14,6 +14,8 @@ import {
   LogOut,
   Mail,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Send,
   Settings,
   Upload,
@@ -95,6 +97,7 @@ export function DashboardLayout() {
   const { showToast } = useToast();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   const pageTitle = routeTitles[location.pathname] || 'Campus Library Admin';
@@ -121,9 +124,19 @@ export function DashboardLayout() {
           type="button"
           onClick={() => setSidebarOpen(false)}
           className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 lg:hidden"
-          aria-label="Close navigation menu"
+          aria-label="Close sidebar"
+          title="Close sidebar"
         >
           <X className="h-5 w-5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setDesktopSidebarOpen(false)}
+          className="hidden lg:inline-flex rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+          aria-label="Close sidebar"
+          title="Close sidebar"
+        >
+          <PanelLeftClose className="h-4 w-4" />
         </button>
       </div>
 
@@ -185,8 +198,12 @@ export function DashboardLayout() {
   return (
     <div className="min-h-screen bg-slate-50 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen">
-        {sidebarContent}
+      <aside
+        className={`hidden lg:block lg:shrink-0 lg:sticky lg:top-0 lg:h-screen transition-all duration-200 overflow-hidden ${
+          desktopSidebarOpen ? 'lg:w-64' : 'lg:w-0'
+        }`}
+      >
+        <div className="w-64 h-full">{sidebarContent}</div>
       </aside>
 
       {/* Mobile Drawer */}
@@ -208,10 +225,23 @@ export function DashboardLayout() {
               type="button"
               onClick={() => setSidebarOpen(true)}
               className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
-              aria-label="Open navigation menu"
+              aria-label="Open sidebar"
+              title="Open sidebar"
             >
               <Menu className="h-5 w-5" />
             </button>
+            {!desktopSidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setDesktopSidebarOpen(true)}
+                className="hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-2xs transition-colors"
+                aria-label="Open sidebar"
+                title="Open sidebar"
+              >
+                <PanelLeftOpen className="h-4 w-4 text-blue-600" />
+                <span>Open Menu</span>
+              </button>
+            )}
             <h1 className="text-lg font-semibold text-slate-900 truncate">{pageTitle}</h1>
           </div>
 

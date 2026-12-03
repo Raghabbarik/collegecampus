@@ -9,6 +9,7 @@ import {
   Paperclip,
   RefreshCw,
   Send,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -355,9 +356,21 @@ export function MessagesPage() {
 
                 {/* Reply Form */}
                 <form onSubmit={handleSendReply} className="space-y-3 border-t border-slate-200 pt-4">
-                  <label className="block text-sm font-semibold text-slate-800">
-                    {selected.admin_reply ? 'Send Follow-up Reply on Telegram' : 'Reply on Telegram'}
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-sm font-semibold text-slate-800">
+                      {selected.admin_reply ? 'Send Follow-up Reply on Telegram' : 'Reply on Telegram'}
+                    </label>
+                    {selected.suggestedReply && (
+                      <button
+                        type="button"
+                        onClick={() => setReplyText(selected.suggestedReply || '')}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Auto-Fill Suggested Reply</span>
+                      </button>
+                    )}
+                  </div>
                   <textarea
                     rows={3}
                     required

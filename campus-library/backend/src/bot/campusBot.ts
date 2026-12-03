@@ -1,6 +1,10 @@
 import { Bot, Context, InlineKeyboard, InputFile } from 'grammy';
 import { env } from '../config/env';
 import {
+  buildRequestAcknowledgement,
+  detectAutoReplyIntent,
+} from './autoReply';
+import {
   BotDocument,
   clearCachedTelegramFileId,
   createStudentMessage,
@@ -454,7 +458,12 @@ async function showToolsCard(ctx: Context) {
   );
 }
 
-async function submitStudentTextToInbox(ctx: Context, text: string, messageType: 'request' | 'help' = 'request') {
+async function submitStudentTextToInbox(
+  ctx: Context,
+  text: string,
+  messageType: 'request' | 'help' = 'request',
+  customReplyText?: string,
+) {
   if (!ctx.chat) return;
   const userDbId = ctx.from ? await upsertTelegramUser(ctx.from) : null;
   const senderName = ctx.from
@@ -477,10 +486,63 @@ async function submitStudentTextToInbox(ctx: Context, text: string, messageType:
     .row()
     .text('🏠 Main Menu', 'bk:home');
 
-  await ctx.reply(
-    '✅ Your message has been sent to the Admin Message Box! The administrator will review it and reply to you here.',
-    { reply_markup: kb },
-  );
+  await ctx.reply(customReplyText || buildRequestAcknowledgement(text, messageType === 'help'), {
+    parse_mode: 'Markdown',
+    reply_markup: kb,
+  });
+}
+
+async function handleIncomingTextMessage(ctx: Context, stateKey: string, text: string) {
+  const state = getNavState(stateKey);
+
+  if (state.awaitingAdminMessage) {
+    state.awaitingAdminMessage = false;
+    await submitStudentTextToInbox(ctx, text, 'request');
+    return;
+  }
+
+  const intent = detectAutoReplyIntent(text, SMOOTH_CONVERT_URL);
+
+  if (intent.kind === 'greeting') {
+    await ctx.reply(intent.text, {
+      parse_mode: 'Markdown',
+      reply_markup: buildMainMenuKeyboard(),
+    });
+    return;
+  }
+
+  if (intent.kind === 'tools') {
+    const kb = new InlineKeyboard()
+      .url('🛠 Open SmoothConvert Tools', SMOOTH_CONVERT_URL)
+      .row()
+      .text('📩 Request / Upload Document', 'menu:request')
+      .text('🏠 Main Menu', 'bk:home');
+    await ctx.reply(intent.text, { parse_mode: 'Markdown', reply_markup: kb });
+    return;
+  }
+
+  if (intent.kind === 'upload_guide' || intent.kind === 'help_guide') {
+    const kb = new InlineKeyboard()
+      .text('📩 Request / Message Admin', 'menu:request')
+      .url('🛠 SmoothConvert Tools', SMOOTH_CONVERT_URL)
+      .row()
+      .text('🏠 Main Menu', 'bk:home');
+    await ctx.reply(intent.text, { parse_mode: 'Markdown', reply_markup: kb });
+    return;
+  }
+
+  if (intent.kind === 'direct_request') {
+    // Check if matching materials already exist before filing a request
+    const existing = await searchPublishedDocumentsByText(text, 0, PAGE_SIZE);
+    if (existing.total > 0) {
+      await runTextSearch(ctx, stateKey, text, 0);
+      return;
+    }
+    await submitStudentTextToInbox(ctx, text, intent.messageType, intent.text);
+    return;
+  }
+
+  await runTextSearch(ctx, stateKey, text, 0);
 }
 
 async function runTextSearch(ctx: Context, stateKey: string, queryText: string, page = 0) {
@@ -940,21 +1002,12 @@ class CampusBotManager {
       );
     });
 
-    // Natural-language text search or Admin Request handler
+    // Natural-language text search, contextual auto-reply, or Admin Request handler
     bot.on('message:text', async (ctx) => {
       const text = ctx.message.text.trim();
       if (!text || text.startsWith('/')) return;
 
-      const stateKey = getStateKey(ctx);
-      const state = getNavState(stateKey);
-
-      if (state.awaitingAdminMessage) {
-        state.awaitingAdminMessage = false;
-        await submitStudentTextToInbox(ctx, text, 'request');
-        return;
-      }
-
-      await runTextSearch(ctx, stateKey, text, 0);
+      await handleIncomingTextMessage(ctx, getStateKey(ctx), text);
     });
 
     // Public channel post handler (allows commands & search queries directly inside the channel)
@@ -1015,7 +1068,7 @@ class CampusBotManager {
       }
 
       if (rawText.startsWith('/')) return;
-      await runTextSearch(ctx, stateKey, rawText, 0);
+      await handleIncomingTextMessage(ctx, stateKey, rawText);
     });
 
     return bot;

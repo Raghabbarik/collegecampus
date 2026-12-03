@@ -865,6 +865,7 @@ export interface StudentMessageItem {
   replied_at: string | null;
   created_at: string;
   updated_at: string;
+  suggestedReply?: string;
   admins?: { id: string; full_name: string; email: string } | null;
 }
 
