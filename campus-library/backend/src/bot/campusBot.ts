@@ -845,6 +845,26 @@ class CampusBotManager {
         };
         console.log(`[TelegramBot] Webhook configured (${env.telegramWebhookUrl}) for @${me.username}`);
       } else {
+        // Never wipe an active remote HTTPS production webhook during local dev unless explicitly requested
+        const existingWebhook = await bot.api.getWebhookInfo().catch(() => null);
+        if (
+          env.nodeEnv !== 'production' &&
+          existingWebhook?.url &&
+          process.env.ENABLE_LOCAL_BOT_POLLING !== 'true'
+        ) {
+          this.status = {
+            configured: true,
+            running: true,
+            mode: 'webhook',
+            username: me.username ?? null,
+            error: null,
+          };
+          console.log(
+            `[TelegramBot] Remote webhook active (${existingWebhook.url}); skipping local polling to avoid disconnecting production.`,
+          );
+          return;
+        }
+
         // Ensure any leftover webhook is removed before starting long polling
         await bot.api.deleteWebhook({ drop_pending_updates: false });
         this.status = {
